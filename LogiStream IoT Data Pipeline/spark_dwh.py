@@ -68,9 +68,19 @@ spark = (
 spark.sparkContext.setLogLevel("ERROR")
 print("Spark session connected to MinIO")
 
-# 2. Cold layer: raw JSON from MinIO
+# 2. Cold layer: raw JSON from MinIO (read as text first to avoid "60s" NumberFormatException)
 print("Reading JSON from MinIO (thousands of small files can take a few minutes)...")
-raw = spark.read.format("json").load(SOURCE)
+raw_lines = spark.read.text(SOURCE).filter(F.trim(F.col("value")) != "")
+cleaned_lines = raw_lines.withColumn(
+    "clean_json",
+    F.regexp_replace(F.col("value"), r':\s*"(\d+)s"', r': "$1"'),
+)
+json_schema = spark.read.json(
+    cleaned_lines.select("clean_json").rdd.map(lambda r: r.clean_json)
+).schema
+raw = spark.read.schema(json_schema).json(
+    cleaned_lines.select("clean_json").rdd.map(lambda r: r.clean_json)
+)
 raw = raw.filter(F.col("record").isNotNull())      # skip old-format files
 rec_cols = raw.select("record.*").columns
 print("Excel columns found:", rec_cols)
